@@ -2,8 +2,8 @@
   "schema": 1,
   "id": "openhop.corescope_observer_plus",
   "name": "CoreScope Observer Plus",
-  "version": "0.11.1",
-  "description": "Polls repeater batteries and status for CoreScope, sharing the work with other observers so each repeater is polled once, by the closest.",
+  "version": "0.12.0",
+  "description": "Polls repeater batteries and status for Beacon and CoreScope, sharing the work with other observers so each repeater is polled once, by the closest.",
   "runtime": {
     "type": "python",
     "entrypoint": "openhop-corescope-observer-plus"
@@ -26,10 +26,12 @@
       "spacing_seconds": 20,
       "temperature_targets": [],
       "manual_repeaters": [],
+      "network": "scotmesh",
       "corescope_url": "https://corescope.scotmesh.net",
       "max_hops": 0,
       "alternative_routes": false,
-      "community": true
+      "community": true,
+      "request_limit": 2
     }
   }
 }

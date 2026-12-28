@@ -1,8 +1,8 @@
 # CoreScope Observer Plus
 
-An openHop plugin that reads the battery, temperature and status of nearby repeaters for CoreScope.
+An openHop plugin that reads the battery, temperature and status of nearby repeaters for Beacon and CoreScope.
 
-Observers share the work. CoreScope picks the closest observer to poll each repeater, and the others are backups. Direct beats 1 hop.
+Observers share the work. Beacon or CoreScope picks the closest observer to poll each repeater, and the others are backups. Direct beats 1 hop.
 
 ## Install
 
@@ -10,11 +10,15 @@ Observers share the work. CoreScope picks the closest observer to poll each repe
 2. In openHop, open **Plugins**, choose **Install wheel** and enable it.
 3. Open **CoreScope Observer Plus**, connect, pick your repeaters and save.
 
+New installs use the **ScotMesh** preset. Choose **Custom** under Network for another Beacon or CoreScope. Updating keeps the settings you had.
+
 ## Good to know
 
 - Nothing it sends is flooded.
-- It polls with a separate guest key by default, so other observers can feed CoreScope the replies they overhear. Your repeater's own key is never shared, and the guest key never logs in as admin.
-- CoreScope sets how often repeaters are polled, and can pause polling or turn off a plugin version.
+- It polls with a separate guest key by default. Your repeater's own key is never shared, and the guest key never logs in as admin.
+- With CoreScope, that key is sent to it so other observers' copies of a reply count too. With Beacon, it stays on your station.
+- With Beacon, people can ask for a repeater to be polled, and your station helps if it hears it directly. A guest password they give is kept in memory only. Turn this off with **Poll for Beacon users**.
+- Beacon or CoreScope sets how often repeaters are polled, and can pause polling or turn off a plugin version.
 
 ## Develop
 

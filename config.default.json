@@ -13,9 +13,11 @@
   "alternative_routes": false,
   "temperature_targets": [],
   "manual_repeaters": [],
+  "network": "scotmesh",
   "corescope_url": "https://corescope.scotmesh.net",
   "guest_key_default": true,
   "guest_key_overrides": {},
   "check_corescope": true,
-  "community": true
+  "community": true,
+  "request_limit": 2
 }

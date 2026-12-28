@@ -103,12 +103,13 @@
                 <p id="shared-admin-warn" class="notice bad small" hidden></p>
                 <p id="shared-pw-warn" class="muted small" hidden>This repeater has a saved password, so the guest key can't be used. Remove the password first.</p>
                 <details class="help"><summary>What does the guest key share?</summary>
-                  <p>Polls under a separate polling key the plugin made, so other observers can feed CoreScope the readings. CoreScope gets that polling key to decrypt them; this repeater's own key is never shared.</p>
+                  <p id="panel-help-beacon">Nothing. The polling key stays on this station and is only used with a blank or hello password, or a guest password a Beacon user gave for a requested repeater. If a repeater ever answers it as admin, the plugin stops, removes that access and tells you.</p>
+                  <div id="panel-help-corescope"><p>Polls under a separate polling key the plugin made, so other observers can feed CoreScope the readings. CoreScope gets that polling key to decrypt them; this repeater's own key is never shared.</p>
                   <ul class="consent">
                     <li>Anyone can read its replies. That's the point: other observers feed CoreScope.</li>
                     <li>It is only ever used with a <strong>blank</strong> or <strong>hello</strong> password.</li>
                     <li><strong>Never give this key admin on any repeater.</strong> If it ever answers as admin, the plugin stops, removes the key's access and tells you.</li>
-                  </ul>
+                  </ul></div>
                 </details>
               </div>
               <div id="guest-pw-block" class="field" hidden>
@@ -220,7 +221,7 @@
                 <option value="1">Direct and 1 hop</option>
               </select>
               <span class="muted small">A 1 hop request costs the relay two transmissions.</span></div>
-            <label class="switch"><input id="guest_key_default" type="checkbox"><span><strong>Poll with the guest key</strong><span class="muted small">The default for every repeater. Lets other observers feed CoreScope the replies they overhear. A repeater with a saved password stays on the companion key.</span></span></label>
+            <label class="switch"><input id="guest_key_default" type="checkbox"><span><strong>Poll with the guest key</strong><span class="muted small">The default for every repeater. A repeater with a saved password stays on the companion key.</span></span></label>
             <div class="bar"><span id="ov-text" class="muted small"></span><button id="clear-overrides" class="btn sm" type="button" hidden></button></div>
             <label class="switch"><input id="alternative_routes" type="checkbox"><span><strong>Try an alternative route</strong><span class="muted small">If the best route gets no answer, the one retry uses the next route heard.</span></span></label>
             <details class="help"><summary>Does the plugin flood?</summary>
@@ -230,24 +231,52 @@
           <div class="group">
             <h2>Publish to</h2>
             <div id="brokers" class="brokers"></div>
-            <p class="muted small">Brokers set up in openHop. Guest-key readings reach CoreScope through openHop's own uploads.</p>
-            <details class="help"><summary>Why is Last publish empty for guest-key readings?</summary>
+            <p id="publish-help-beacon" class="muted small">Brokers set up in openHop. Beacon and CoreScope both read your readings from here.</p>
+            <details id="publish-help-corescope" class="help"><summary>Why is Last publish empty for guest-key readings?</summary>
               <p>Readings under the companion key (repeaters with a saved password) go out under this repeater's key on their own short connection; openHop's connection is not touched. Guest-key readings aren't published here: openHop uploads the repeater's reply like any packet it hears, and CoreScope decrypts it with the polling key.</p></details>
           </div>
         </div>
 
         <div class="settings-col">
           <div class="group">
-            <div class="group-head"><h2>Community</h2><span id="community-state" class="pill neutral">—</span></div>
-            <label class="switch"><input id="community" type="checkbox"><span><strong>Share polling with other observers</strong><span class="muted small">CoreScope picks the closest observer for each repeater. The others are backups. Off: this observer polls on its own, still within CoreScope's limits.</span></span></label>
+            <div class="group-head"><h2>Network</h2><span id="community-state" class="pill neutral">—</span></div>
+            <div class="field"><label for="network">Preset</label>
+              <select id="network">
+                <option value="scotmesh">ScotMesh</option>
+                <option value="custom">Custom</option>
+              </select>
+              <span id="network-about" class="muted small">Beacon picks who polls each repeater. Your readings show on both Beacon and CoreScope.</span></div>
             <div id="community-limits" class="limits"></div>
             <p id="community-source" class="muted small"></p>
             <p id="community-warn" class="small warn-text"></p>
-            <div class="field"><label for="corescope_url">CoreScope address</label>
-              <input id="corescope_url" type="text" autocomplete="off" placeholder="https://corescope.example" class="mono"></div>
-            <label class="switch"><input id="check_corescope" type="checkbox"><span><strong>Search CoreScope for missed replies</strong><span class="muted small">Decrypts a reply another observer heard, instead of asking again. A wider antenna for guest-key replies.</span></span></label>
+            <div id="requests-block" class="sec-body">
+              <label class="switch"><input id="accept_requests" type="checkbox"><span><strong>Poll for Beacon users</strong><span class="muted small">Someone asks for a repeater on Beacon, and this station polls it if it hears it directly. <span id="requests-now"></span></span></span></label>
+              <div id="request-limit-field" class="field"><label for="request_limit">At most</label>
+                <select id="request_limit">
+                  <option value="1">1 repeater</option>
+                  <option value="2">2 repeaters</option>
+                  <option value="3">3 repeaters</option>
+                  <option value="4">4 repeaters</option>
+                  <option value="6">6 repeaters</option>
+                  <option value="8">8 repeaters</option>
+                </select></div>
+            </div>
+            <div id="network-custom" class="sec-body">
+              <div class="field"><label for="server">Polling run by</label>
+                <select id="server">
+                  <option value="beacon">Beacon</option>
+                  <option value="corescope">CoreScope</option>
+                </select></div>
+              <div id="beacon-url-field" class="field"><label for="beacon_url">Beacon address</label>
+                <input id="beacon_url" type="text" autocomplete="off" placeholder="https://beacon.example" class="mono"></div>
+              <div class="field"><label for="corescope_url">CoreScope address</label>
+                <input id="corescope_url" type="text" autocomplete="off" placeholder="https://corescope.example" class="mono"></div>
+              <label class="switch"><input id="community" type="checkbox"><span><strong>Share polling with other observers</strong><span class="muted small">The closest observer polls each repeater and the others are backups. Off: this observer polls on its own, within the same limits.</span></span></label>
+              <label class="switch"><input id="check_corescope" type="checkbox"><span><strong>Search CoreScope for missed replies</strong><span class="muted small">Uses a reply another observer heard, instead of asking again.</span></span></label>
+            </div>
             <details class="help"><summary>What does the guest key share?</summary>
-              <p>Requests go out under a separate polling key the plugin makes. CoreScope gets that key so it can decode replies. The repeater's own key is never shared, and the guest key only logs in blank or with hello, never as admin. On a CoreScope that can't register the key, the public shared key is used instead.</p></details>
+              <p id="guest-help-beacon">Nothing. Requests go out under a separate polling key that stays on this station, and the plugin reads every reply itself. The repeater's own key is never used.</p>
+              <p id="guest-help-corescope">Requests go out under a separate polling key the plugin makes. CoreScope gets that key so it can decode replies. The repeater's own key is never shared, and the guest key only logs in blank or with hello, never as admin. On a CoreScope that can't register the key, the public shared key is used instead.</p></details>
           </div>
 
           <div class="group">
@@ -266,7 +295,7 @@
               <div class="obs"><span class="muted">Guest key</span><span id="shared-state" class="pill neutral">Off</span></div>
               <div class="small"><strong id="shared-name">—</strong> <span id="shared-ver" class="muted"></span></div>
               <div class="obs small"><span class="muted">Key</span><code id="shared-pub" class="mono key">—</code></div>
-              <div class="obs small"><span class="muted">From</span><code id="shared-from" class="mono key">—</code></div>
+              <div id="shared-from-row" class="obs small"><span class="muted">From</span><code id="shared-from" class="mono key">—</code></div>
               <p id="shared-reg" class="small warn-text"></p>
             </div>
           </div>

@@ -59,7 +59,7 @@ class App:
         now = time.time()
         self.coordinator.refresh_policy(now)
         settings = station.settings
-        if settings.enabled and settings.targets:
+        if settings.enabled and (settings.targets or settings.takes_requests):
             self.coordinator.owners(now)
             readings = self.cycle.poll(station.poll_ids())
             if readings:

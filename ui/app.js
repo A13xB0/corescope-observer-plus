@@ -332,9 +332,9 @@
   }
 
   function keyTag(n) {
-    if (n.key_mode === "shared") {
+    if (n.key_mode === "shared" || n.requested) {
       const own = (runtime.shared_key || {}).kind === "own";
-      return `<span class="pill" title="${own ? "Polled under this plugin's separate polling key (not the repeater's key), registered with CoreScope" : "Polled under the public shared guest key"}">${own ? "Guest key" : "Shared key"}</span>`;
+      return `<span class="pill" title="${own ? "Polled under this plugin's separate polling key (not the repeater's key)" : "Polled under the public shared guest key"}">${own ? "Guest key" : "Shared key"}</span>`;
     }
     if (pwSetFor(n)) return '<span class="pill">Password</span>';
     if (n.shared_opt_in) return '<span class="pill" title="Set to use it, but the guest key is not usable here yet">Guest key off</span>';
@@ -376,11 +376,14 @@
     return Number.isNaN(t) ? String(iso) : new Date(t).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   };
   const community = () => runtime.community || {};
+  // Who sets the limits and picks the poller: Beacon or CoreScope.
+  const site = () => community().server || "CoreScope";
+  const onBeacon = () => site() === "Beacon";
   const gate = () => community().gate || null;
-  const GATE_LABEL = { paused: "Paused by CoreScope", blocked: "Stopped by CoreScope", version_disabled: "Upgrade needed" };
+  const gateLabel = (reason) => ({ paused: `Paused by ${site()}`, version_disabled: "Upgrade needed" }[reason] || `Stopped by ${site()}`);
   const GATE_SHORT = { paused: "Paused", blocked: "Stopped", version_disabled: "Upgrade needed" };
   const gateKind = (g) => (g && g.reason === "version_disabled" ? "warn" : "bad");
-  const hostOf = (url) => { try { return new URL(url).host; } catch (_) { return url || "CoreScope"; } };
+  const hostOf = (url) => { try { return new URL(url).host; } catch (_) { return url || site(); } };
 
   // The window CoreScope sets for a repeater: its own figure, else direct or
   // one-hop by this observer's best route (the floor for its interval).
@@ -394,7 +397,7 @@
 
   function clampText(c) {
     const v = (x) => (c.field === "max_requests" || c.field === "takeover_after" ? x : dur(x));
-    return `CoreScope asked for ${v(c.asked)}, using ${v(c.using)}`;
+    return `${site()} asked for ${v(c.asked)}, using ${v(c.using)}`;
   }
 
   // Who polls a repeater, as [tag colour, tag, line under it]. Uses the backend's
@@ -406,17 +409,24 @@
     const picked = chosenSet().has(id);
     const c = n.community;
     const excluded = (c && c.who === "excluded") || ((community().policy || {}).excluded_nodes || []).includes(id);
+    if (n.requested) {
+      if (n.request_stopped) return ["warn", "Request stopped", n.request_stopped === "admin_stop" ? "It gave this key admin access" : "It didn't accept the guest login"];
+      const g = gate();
+      if (g) return [gateKind(g), GATE_SHORT[g.reason] || "Stopped", "Nothing is sent from this station"];
+      if (c && c.who === "standby") return ["info", `${c.by || "Another observer"} polls it`, "Requested on Beacon; you're the backup"];
+      return ["good", "You poll it", `Requested on Beacon${c ? `; next ${hhmm(Math.max(c.next_at || 0, Date.now() / 1000))}` : ""}`];
+    }
     if (saved && !picked) return ["", "Not selected", "Save to stop polling it"];
     if (!saved && picked) return ["info", "Selected", "Save to start polling it"];
-    if (!saved) return ["", "Not polled", excluded ? "Excluded by CoreScope" : reachable(n) ? "Not selected" : unreachableWhy(n)];
+    if (!saved) return ["", "Not polled", excluded ? `Excluded by ${site()}` : reachable(n) ? "Not selected" : unreachableWhy(n)];
     if (!reachable(n)) return ["warn", "Not polled", unreachableWhy(n)];
     const g = gate();
     if (g) {
       return [gateKind(g), GATE_SHORT[g.reason] || "Stopped",
-        g.reason === "paused" ? "Nothing is sent until CoreScope lifts it"
+        g.reason === "paused" ? `Nothing is sent until ${site()} lifts it`
           : g.reason === "blocked" ? "Nothing is sent from this station" : "This version is turned off"];
     }
-    if (excluded) return ["warn", "Not polled", "Excluded by CoreScope"];
+    if (excluded) return ["warn", "Not polled", `Excluded by ${site()}`];
     if (!c) return ["", "Selected", "Waiting for the plugin"];
     if (c.who === "standby") return ["info", `${c.by || "Another observer"} polls it`, "You're the backup if it goes quiet"];
     const next = hhmm(Math.max(c.next_at || 0, Date.now() / 1000));
@@ -439,14 +449,14 @@
     if (!g) { el.hidden = true; el.innerHTML = ""; return; }
     let html;
     if (g.reason === "paused") {
-      html = `<b>Paused by CoreScope${p.paused_reason ? ": " + esc(p.paused_reason) : ""}.</b>`
-        + `<span class="small">Nothing is sent ${p.paused_until ? `until ${esc(whenText(p.paused_until))}, or ` : ""}until CoreScope lifts the pause. You don't need to do anything. Claims still go out, so CoreScope shows this observer as paused. Check now and Test are off.</span>`;
+      html = `<b>Paused by ${site()}${p.paused_reason ? ": " + esc(p.paused_reason) : ""}.</b>`
+        + `<span class="small">Nothing is sent ${p.paused_until ? `until ${esc(whenText(p.paused_until))}, or ` : ""}until ${site()} lifts the pause. You don't need to do anything. Claims still go out, so ${site()} shows this observer as paused. Check now and Test are off.</span>`;
     } else if (g.reason === "blocked") {
-      html = "<b>CoreScope has stopped this observer from polling.</b>"
-        + `<span class="small">This observer's key is on ${esc(hostOf(cm.corescope_url))}'s blocked list, so the plugin sends nothing and CoreScope ignores its readings. Ask the CoreScope operator why; nothing on this side can lift it. Check now and Test are off.</span>`;
+      html = `<b>${site()} has stopped this observer from polling.</b>`
+        + `<span class="small">This observer's key is on ${esc(hostOf(cm.server_url))}'s blocked list, so the plugin sends nothing and ${site()} ignores its readings. Ask the ${site()} operator why; nothing on this side can lift it. Check now and Test are off.</span>`;
     } else {
       html = `<b>This version (${esc(runtime.plugin_version || "?")}) is turned off. Upgrade to ${esc(p.min_plugin_version || "a newer version")} or later to keep providing data.</b>`
-        + `<span class="small">${p.min_version_reason ? `CoreScope says: ${esc(p.min_version_reason)} ` : ""}Until you upgrade, nothing is sent and CoreScope ignores this observer's claims and readings. Your settings and passwords are kept. Check now and Test are off.</span>`;
+        + `<span class="small">${p.min_version_reason ? `${site()} says: ${esc(p.min_version_reason)} ` : ""}Until you upgrade, nothing is sent and ${site()} ignores this observer's claims and readings. Your settings and passwords are kept. Check now and Test are off.</span>`;
     }
     el.hidden = false;
     el.className = `notice ${gateKind(g)}`;
@@ -467,12 +477,16 @@
       [dur(p.direct_s), "direct"], [dur(p.one_hop_s), "1 hop"], [dur(p.grace_s), "backup wait"],
       [String(p.max_requests), "per window"],
     ].map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("") : "";
-    const where = hostOf(cm.corescope_url);
-    $("community-source").textContent = !cm.corescope_url ? "Built-in limits: no CoreScope address set."
+    const where = hostOf(cm.server_url);
+    $("community-source").textContent = !cm.server_url ? `Built-in limits: no ${site()} address set.`
       : cm.has_policy ? `Limits set by ${where}${p.version ? " · policy " + p.version : ""}. Checked ${ago(cm.fetched_at)}${cm.last_error ? ` (last try: ${cm.last_error}; using the saved copy)` : ""}.`
       : `Built-in limits: no policy from ${where} yet${cm.last_error ? ` (${cm.last_error})` : ""}.`;
     const warn = [];
-    if (cm.stale) warn.push("CoreScope hasn't answered for over 6 hours: every repeater is polled at twice its window until it does.");
+    if (cm.stale) warn.push(`${site()} hasn't answered for over 6 hours: every repeater is polled at twice its window until it does.`);
+    const brokers = (runtime.brokers || []).filter((b) => b.selected);
+    if ((cm.mqtt_hosts || []).length && brokers.length && !brokers.some((b) => cm.mqtt_hosts.includes(String(b.host).toLowerCase()))) {
+      warn.push(`${where} doesn't read any broker you publish to, so it won't see these readings. It reads ${cm.mqtt_hosts.join(" and ")}.`);
+    }
     (cm.clamped || []).filter((c) => !c.node_id).forEach((c) => warn.push(clampText(c) + "."));
     if (cm.fast_mode) warn.push("Test fast mode is on (OPENHOP_OBSERVER_PLUS_TEST_FAST): for bench runs only.");
     $("community-warn").textContent = warn.join(" ");
@@ -541,7 +555,7 @@
         "The plugin isn't running. Changes are saved, but nothing is applied or polled until it starts."];
     }
     const g = gate();
-    if (g) return [GATE_LABEL[g.reason] || "Stopped by CoreScope", gateKind(g), g.text || ""];
+    if (g) return [gateLabel(g.reason), gateKind(g), g.text || ""];
     if (!Object.keys(checks).length) return [runtime.token_configured ? "Starting" : "Needs setup", runtime.token_configured ? "neutral" : "warn", ""];
     if (!allOk) return [needsSetup(checks) ? "Needs setup" : "Needs attention", "warn", ""];
     return config.enabled ? ["Polling normally", "good", ""] : ["Polling is off", "neutral", ""];
@@ -553,9 +567,9 @@
     const cm = community();
     const parts = [];
     if (r.name) parts.push(`Publishing as ${r.name}${r.iata ? " · " + r.iata : ""}`);
-    if (!(runtime.corescope && runtime.corescope.url)) parts.push("No CoreScope set");
-    else if (cm.stale || (cm.last_error && !cm.has_policy)) parts.push("CoreScope not answering");
-    else parts.push("CoreScope connected");
+    if (!cm.server_url) parts.push(`No ${site()} set`);
+    else if (cm.stale || (cm.last_error && !cm.has_policy)) parts.push(`${site()} not answering`);
+    else parts.push(`${site()} connected`);
     return parts.join(" · ");
   }
 
@@ -581,7 +595,7 @@
       if (!o.dataset.label) o.dataset.label = o.textContent;
       const tooFast = directMin && !community().fast_mode && Number(o.value) < directMin;
       o.disabled = !!tooFast && o.value !== $("interval_minutes").value;
-      o.textContent = o.dataset.label + (tooFast ? " (too fast for CoreScope)" : "");
+      o.textContent = o.dataset.label + (tooFast ? ` (too fast for ${site()})` : "");
     });
     const LABELS = { config: "openHop config", api: "openHop API", companion: "Plugin companion", publish: "Publishing key" };
     $("checks").innerHTML = Object.entries(checks).map(([k, c]) =>
@@ -613,6 +627,7 @@
     // Pre-opt-in the plugin hasn't fetched the key (by design), so "not
     // checked" rather than claiming CoreScope serves none; "none served" is
     // only honest once a repeater is opted in and the fetch came back empty.
+    $("shared-from-row").hidden = !!sk.stays_here;
     skPill.textContent = sk.configured ? (nTargets ? `${nTargets} repeater${nTargets === 1 ? "" : "s"}${sk.kind === "own" ? " · polling key" : " · shared key"}` : "ready")
       : nTargets ? "No key from CoreScope"
       : corescopeSet ? "Not in use"
@@ -620,20 +635,27 @@
     skPill.className = "pill " + (sk.configured ? "good" : nTargets ? "warn" : "neutral");
     $("shared-name").textContent = sk.kind === "own" ? "This plugin's polling key (separate from the repeater's key)"
       : sk.name || (sk.configured ? "shared guest" : nTargets ? "none served" : "not checked yet");
-    $("shared-ver").textContent = sk.kind === "own" ? (sk.expires_at ? `· registered, kept until ${String(sk.expires_at).replace("T", " ").slice(0, 16)}` : "· registered")
+    $("shared-ver").textContent = sk.stays_here ? "· stays on this station" : sk.kind === "own" ? (sk.expires_at ? `· registered, kept until ${String(sk.expires_at).replace("T", " ").slice(0, 16)}` : "· registered")
       : sk.configured ? `· v${sk.version || 0}` : "";
     $("shared-reg").textContent = sk.kind !== "own" && sk.register_error ? `Own key not registered: ${sk.register_error}. Using the shared key meanwhile.` : "";
     $("shared-pub").textContent = sk.public ? maskKey(sk.public.toUpperCase()) : "—";
     $("shared-from").textContent = sk.from || (config.corescope_url || "—");
     if (!dirty) {
+      $("network").value = config.network === "scotmesh" ? "scotmesh" : "custom";
+      $("server").value = config.server === "beacon" ? "beacon" : "corescope";
+      $("beacon_url").value = config.beacon_url || "";
       $("corescope_url").value = config.corescope_url || "";
       $("check_corescope").checked = config.check_corescope !== false;
+      $("accept_requests").checked = config.accept_requests == null ? $("network").value === "scotmesh" : !!config.accept_requests;
+      $("request_limit").value = String(config.request_limit || 2);
     }
+    showNetwork();
 
     // While editing, keep what's ticked on screen rather than the saved list.
+    const usual = (config.brokers || []).length ? config.brokers : (runtime.brokers || []).filter((b) => b.selected).map((b) => b.name);
     const brokerBoxes = [...document.querySelectorAll("[data-broker]")];
     const chosenBrokers = new Set(dirty && brokerBoxes.length
-      ? brokerBoxes.filter((el) => el.checked).map((el) => el.dataset.broker) : config.brokers || []);
+      ? brokerBoxes.filter((el) => el.checked).map((el) => el.dataset.broker) : usual);
     $("brokers").innerHTML = (runtime.brokers || []).map((b) => {
       const state = !b.enabled ? '<span class="pill">disabled</span>' : b.openhop_connected ? '<span class="pill good">connected</span>' : '<span class="pill warn">not connected</span>';
       const last = b.last_error ? `Last publish failed: ${esc(b.last_error)}`
@@ -646,6 +668,25 @@
 
     renderRepeaters();
     updateSaveBar();
+  }
+
+  // Shows only the settings the chosen network leaves to the operator.
+  function showNetwork() {
+    const preset = $("network").value !== "custom";
+    const beacon = preset || $("server").value === "beacon";
+    $("network-custom").hidden = preset;
+    $("network-about").hidden = !preset;
+    $("beacon-url-field").hidden = !beacon;
+    $("requests-block").hidden = !beacon;
+    $("request-limit-field").hidden = !$("accept_requests").checked;
+    $("guest-help-corescope").hidden = beacon;
+    $("guest-help-beacon").hidden = !beacon;
+    $("publish-help-corescope").hidden = beacon;
+    $("publish-help-beacon").hidden = !beacon;
+    $("panel-help-corescope").hidden = beacon;
+    $("panel-help-beacon").hidden = !beacon;
+    const cm = community();
+    $("requests-now").textContent = cm.accept_requests ? `${cm.requested || 0} of ${cm.request_limit} in use.` : "";
   }
 
   const polledByYou = (n) => n.community && ["you", "covered", "capped"].includes(n.community.who);
@@ -661,7 +702,7 @@
     const parts = [routeText(n), when ? (saved && when !== n.last_seen ? ago(when) : `heard ${ago(when)}`) : ""];
     if (saved && tempSet().has(n.node_id) && n.temperature_c != null) parts.push(`${Number(n.temperature_c).toFixed(1)} °C`);
     return `<div class="row${ok ? "" : " dim"}${detailsTarget === n.node_id ? " current" : ""}">
-      <label class="tick"><input type="checkbox" data-node="${id}" ${picked ? "checked" : ""} ${ok ? "" : "disabled"} aria-label="Poll ${esc(n.name)}"></label>
+      <label class="tick"><input type="checkbox" data-node="${id}" ${picked || n.requested ? "checked" : ""} ${ok && !n.requested ? "" : "disabled"} aria-label="Poll ${esc(n.name)}"></label>
       <button type="button" class="row-main" data-details="${id}" aria-current="${detailsTarget === n.node_id}" ${ok ? "" : "disabled"}>
         ${battHtml(n)}
         <span><span class="name">${esc(n.name)}</span><span class="sub">${parts.filter(Boolean).join(" · ")}</span></span>
@@ -683,8 +724,9 @@
     const hopsOf = (n) => (n.hops == null ? 9 : n.hops);
     const nodes = (runtime.nodes || []).slice().sort((a, b) =>
       (reachable(b) - reachable(a)) || (hopsOf(a) - hopsOf(b)) || ((b.snr ?? -99) - (a.snr ?? -99)));
-    const polled = nodes.filter((n) => saved.has(n.node_id));
-    const rest = nodes.filter((n) => !saved.has(n.node_id));
+    const listed = (n) => saved.has(n.node_id) || n.requested;
+    const polled = nodes.filter(listed);
+    const rest = nodes.filter((n) => !listed(n));
     const usable = polled.filter(reachable);
     const you = usable.filter(polledByYou), others = usable.filter(polledByOthers);
     const attention = polled.filter(trouble);
@@ -740,6 +782,14 @@
     config.temperature_targets = [...tempSet()];
     const url = $("corescope_url").value.trim().replace(/\/+$/, "");
     if (url && !/^https?:\/\//.test(url)) throw new Error("The CoreScope address must start with http:// or https://");
+    const beaconUrl = $("beacon_url").value.trim().replace(/\/+$/, "");
+    const custom = $("network").value === "custom";
+    if (custom && $("server").value === "beacon" && !/^https?:\/\//.test(beaconUrl)) throw new Error("The Beacon address must start with http:// or https://");
+    config.network = $("network").value;
+    config.server = $("server").value;
+    config.beacon_url = beaconUrl;
+    config.accept_requests = $("accept_requests").checked;
+    config.request_limit = Number($("request_limit").value);
     config.corescope_url = url;  // empty = no CoreScope
     config.check_corescope = $("check_corescope").checked;
     config.community = $("community").checked;
@@ -869,7 +919,7 @@
     panelNote(panel, "<strong>Check which repeaters?</strong>");
     panel.insertAdjacentHTML("beforeend", '<div class="cp-choice">'
       + '<button type="button" class="button ghost small" data-check="stale">Only stale <span class="muted small">(no fresh reading from anyone; backups left alone)</span></button>'
-      + '<button type="button" class="button ghost small" data-check="all">All of them <span class="muted small">(within CoreScope\'s request limit)</span></button></div>');
+      + '<button type="button" class="button ghost small" data-check="all">All of them <span class="muted small">(within ' + site() + '\'s request limit)</span></button></div>');
   }
 
   async function runCheck(scope) {
@@ -927,7 +977,7 @@
     const g = gate();
     if (g) return g.text;
     const p = community().policy || {};
-    if ((p.excluded_nodes || []).includes(nodeId)) return "Excluded by CoreScope";
+    if ((p.excluded_nodes || []).includes(nodeId)) return `Excluded by ${site()}`;
     return "";
   }
 
@@ -1053,7 +1103,7 @@
     [...$("node-interval").options].forEach((o) => {
       if (o.value === "default") {
         o.textContent = floorMin && globalMin < floorMin
-          ? `Default (CoreScope: ${dur(floorMin * 60)} ${oneHop ? "at 1 hop" : "direct"})`
+          ? `Default (${site()}: ${dur(floorMin * 60)} ${oneHop ? "at 1 hop" : "direct"})`
           : `Default (${everyText(globalMin)})`;
         return;
       }
@@ -1294,6 +1344,9 @@
       if (el.checked) picked.add(el.dataset.node); else picked.delete(el.dataset.node);
       pendingTargets = picked;
       renderRepeaters();
+    } else if (["network", "server", "accept_requests"].includes(el.id)) {
+      if (el.id === "network" && el.value === "scotmesh") $("accept_requests").checked = true;
+      showNetwork();
     } else if (el.id === "max_hops") {
       render();
     }
