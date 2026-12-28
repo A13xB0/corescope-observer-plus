@@ -8,6 +8,7 @@ import time
 from . import __version__
 from .coordination import Coordinator
 from .models import JsonDict, Neighbour
+from .poll_common import ordered_routes
 from .polling_keys import PollingKeys
 from .schedule import next_slot
 from .station import Station
@@ -108,6 +109,9 @@ class RuntimeView:
             "retried": bool(st.get("retried")),
             "no_reply_count": st.get("no_reply_count") or 0,
             "last_route": st.get("last_route"),
+            "first_route": next(
+                (r.key for r in ordered_routes(station.routes_for(n), st, now)), None
+            ),
             "last_route_label": st.get("last_route_label"),
             "route_results": st.get("route_results") or {},
             "temperature_c": st.get("temperature_c"),

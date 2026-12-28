@@ -34,6 +34,7 @@ from .poll_result import (
     PASSWORD_REJECTED,
     PollResult,
 )
+from .poll_state import note_route_result
 
 # Stock repeaters don't answer a wrong password at all, so a "login failed" push
 # is usually a reply misread by openHop. Only this many in a row count.
@@ -104,6 +105,7 @@ class _OwnKeyPoll:
         self.login_sent = False
         self.refused = ""
         self.dead: set[str] = set()
+        self.asked: list[str] = []
         self.tries = 0
         self.blocked: PollResult | None = None
 
@@ -172,8 +174,8 @@ class _OwnKeyPoll:
             self.log.answered(entry, "radio", after_s=time.monotonic() - t0, what=what)
         return answer
 
-    def _next_route(self, i: int) -> Route | None:
-        """The route for try i. Once a login on a route is answered, stay on it."""
+    def _next_route(self) -> Route | None:
+        """The least tried route, in order. Once a login on a route is answered, stay on it."""
         live = [r for r in self.ordered if r.key not in self.dead]
         if not live:
             return None
@@ -182,7 +184,7 @@ class _OwnKeyPoll:
             return proven
         if not self.use_alternatives:
             return self.ordered[0] if self.ordered[0].key not in self.dead else None
-        return live[i % len(live)]
+        return min(live, key=lambda r: self.asked.count(r.key))
 
     def _ask(self, request: Callable[[], Any], kind: str) -> tuple[Any, Route | None]:
         """Up to ``attempts`` sends; the answer and the route it came by.
@@ -192,8 +194,9 @@ class _OwnKeyPoll:
         from a lost reply.
         """
         sends = 0
+        self.asked = []
         while sends < self.attempts and not self.blocked:
-            route = self._next_route(sends)
+            route = self._next_route()
             if route is None:
                 break
             if sends:
@@ -203,6 +206,7 @@ class _OwnKeyPoll:
                 continue
             self.tries = max(self.tries, sends)
             sends += 1
+            self.asked.append(route.key)
             answer = self._logged(request, kind, route)
             if answer is not None:
                 return answer, route
@@ -313,6 +317,10 @@ class _OwnKeyPoll:
             return PollResult(NOT_DIRECT, detail=str(exc))
         except (CompanionError, OSError) as exc:
             return PollResult(ERROR, detail=str(exc))
+        first = self.ordered[0]
+        by_first = got.route is not None and got.route.key == first.key
+        if self.pinned_any and not by_first and not self.blocked and not self.refused:
+            note_route_result(self.st, first.key, False, self.now)
         return self._conclude(got, telemetry_only)
 
 
@@ -337,7 +345,7 @@ def poll_one(
     now = now or time.time()
     step = on_step or no_step
     key = bytes.fromhex(n.node_id)
-    ordered = ordered_routes(routes, node_state.get("last_route"))
+    ordered = ordered_routes(routes, node_state, now)
     if not ordered:
         step("No route heard")
         return PollResult(NOT_DIRECT, detail="no direct or one-hop route heard")

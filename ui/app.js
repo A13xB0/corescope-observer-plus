@@ -241,11 +241,11 @@
   const chosenSet = () => pendingTargets || new Set(config.targets || []);
   const reachable = (n) => (n.routes || []).some((r) => r.hops <= maxHops());
 
-  // The routes in the order the plugin will try them: best first, the one that
-  // last answered on top.
+  // The routes in the order the plugin will try them: direct first, unless
+  // it keeps missing, then the one that last answered.
   function orderedRoutes(n) {
     const routes = (n.routes || []).filter((r) => r.hops <= maxHops());
-    const i = routes.findIndex((r) => r.key === n.last_route);
+    const i = routes.findIndex((r) => r.key === (n.first_route || n.last_route));
     if (i > 0) routes.unshift(routes.splice(i, 1)[0]);
     return routes;
   }

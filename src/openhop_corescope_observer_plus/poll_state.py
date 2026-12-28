@@ -16,11 +16,24 @@ from .poll_result import (
 )
 
 FORGET_PASSWORD_AFTER = 7 * 24 * 3600
+SAME_POLL_S = 300
 ROUTE_RESULTS_KEPT = 8  # routes per repeater with a remembered outcome
 
 
+def _count_direct(node_state: NodeState, answered: bool, now: float) -> None:
+    """Polls in a row that got no answer direct; one poll can report its miss twice."""
+    if answered:
+        node_state.pop("direct_misses", None)
+        node_state.pop("direct_missed_at", None)
+    elif now - float(node_state.get("direct_missed_at") or 0) >= SAME_POLL_S:
+        node_state["direct_misses"] = int(node_state.get("direct_misses") or 0) + 1
+        node_state["direct_missed_at"] = now
+
+
 def note_route_result(node_state: NodeState, route_key: str, answered: bool, now: float) -> None:
-    """Remember a route's latest outcome, for the routes table on the page."""
+    """Remember a route's latest outcome, for the page and for choosing the next route."""
+    if route_key == "direct":
+        _count_direct(node_state, answered, now)
     results = node_state.setdefault("route_results", {})
     results.pop(route_key, None)
     results[route_key] = [now, "answered" if answered else "no answer"]

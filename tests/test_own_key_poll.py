@@ -236,8 +236,9 @@ def test_alternative_routes_go_round_and_the_good_one_is_remembered(fake):
     )
     assert result.code == poll_result.OK and result.route is VIA_B and result.retried
     # Direct: status, then a login that goes unanswered (the path is dead), so
-    # the round moves on, skipping the dead route.
-    assert [r[2] for r in statuses(fake)] == [b"", bytes.fromhex("2eecdf")]
+    # the round moves on through the relays in order.
+    assert [r[2] for r in statuses(fake)] == [b"", bytes.fromhex("4128a6"), bytes.fromhex("2eecdf")]
+    assert state["direct_misses"] == 1
     poll_state.record(state, result, False, 10_000.0)
     assert state["last_route"] == RELAY_B
     fake.requests.clear()
@@ -249,7 +250,8 @@ def test_alternative_routes_go_round_and_the_good_one_is_remembered(fake):
         state=state,
         now=10_000.0 + 7 * 3600,
     )
-    assert statuses(fake)[0][2] == bytes.fromhex("2eecdf")  # last good route goes first
+    # Direct gets its one try, then the relay that answered last time.
+    assert [r[2] for r in statuses(fake)] == [b"", bytes.fromhex("2eecdf")]
 
 
 def test_without_alternative_routes_only_the_best_is_tried(fake):
@@ -467,5 +469,6 @@ def test_companion_stays_on_a_route_whose_login_was_answered(fake):
     fake.answer_status = False
     fake.telemetry = None
     state = {"logged_in_at": 1.0, "last_success": 9_000.0, "status_checked_at": 10_000.0}
+    state |= {"last_route": RELAY_B, "direct_misses": 3, "direct_missed_at": 9_000.0}
     poll(fake, routes=[VIA_B, DIRECT, VIA_A], alternative_routes=True, state=state, now=10_000.0)
     assert {r[2] for r in fake.requests} == {bytes.fromhex("2eecdf")}

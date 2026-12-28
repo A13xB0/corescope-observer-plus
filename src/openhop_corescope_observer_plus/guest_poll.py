@@ -417,7 +417,7 @@ def poll_one_shared(
     _forget_other_key(node_state, shared)
     try:
         key = bytes.fromhex(n.node_id)
-        live = ordered_routes(routes, node_state.get("last_route"))
+        live = ordered_routes(routes, node_state, now)
         if not live:
             step("No route heard")
             return PollResult(
