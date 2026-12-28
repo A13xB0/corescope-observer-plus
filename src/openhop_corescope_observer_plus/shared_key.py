@@ -5,7 +5,7 @@ The key may be public, so its safety rules are enforced here, where packets are 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 from openhop_core.protocol import CryptoUtils
@@ -53,6 +53,8 @@ class SharedKey:
     version: int
     public_key: bytes
     private_key: bytes
+    # Never given to anyone, so a requested repeater's password may go under it.
+    private: bool = False
 
     def __post_init__(self) -> None:
         if len(self.public_key) != 32:
@@ -111,6 +113,9 @@ class Reply:
     data: bytes
     # The repeater flooded it: it had no stored route back to the key.
     flooded: bool = False
+    packet_hash: str = ""
+    snr: float | None = None  # as our own radio heard it
+    rssi: int | None = None
 
 
 def _contact(repeater_pubkey: bytes, out_path: bytes, out_path_len: int) -> SimpleNamespace:
@@ -138,7 +143,7 @@ def build_login(
     password: str = "",
 ) -> tuple[bytes, int]:
     """(command body, tag). The one place the never-a-real-password rule is enforced."""
-    if password not in SHARED_PASSWORDS:
+    if password not in SHARED_PASSWORDS and not shared.private:
         raise UnsafeSharedPassword(
             "the shared guest key is only ever used with a blank or 'hello' password"
         )
@@ -256,9 +261,17 @@ def decode_rx(frame: bytes, shared: SharedKey, repeaters: list[bytes]) -> Reply 
             if plaintext is None:
                 return None
         reply = _parse_response(pubkey, plaintext)
-        if reply is not None and packet.is_route_flood():
-            reply = Reply(reply.repeater_pubkey, reply.tag, reply.data, flooded=True)
-        return reply
+        if reply is None:
+            return None
+        # A copy from another observer carries no signal of ours: both bytes are 0.
+        heard = frame[1] != 0 or frame[2] != 0
+        return replace(
+            reply,
+            flooded=packet.is_route_flood(),
+            packet_hash=packet.calculate_packet_hash().hex()[:16],
+            snr=int.from_bytes(frame[1:2], "little", signed=True) / 4 if heard else None,
+            rssi=int.from_bytes(frame[2:3], "little", signed=True) if heard else None,
+        )
     return None
 
 
@@ -284,6 +297,11 @@ def _parse_response(pubkey: bytes, plaintext: bytes) -> Reply | None:
 class LoginResult:
     is_admin: bool
     permissions: int
+
+    @property
+    def access(self) -> str:
+        """The role in Beacon's words; "" for one it has no word for."""
+        return {0: "guest", 1: "read_only", 2: "read_write"}.get(self.permissions & 3, "")
 
 
 def login_result(reply: Reply) -> LoginResult | None:

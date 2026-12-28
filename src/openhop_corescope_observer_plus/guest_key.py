@@ -18,13 +18,15 @@ from .models import JsonDict
 # each other's timestamps, so each polls under its own and gives CoreScope the
 # private half to decrypt overheard replies.
 KEY_FILE = "guest_key.json"
+# For requested repeaters that need a password. Never uploaded anywhere.
+REQUEST_KEY_FILE = "request_key.json"
 REREGISTER_EVERY = 6 * 3600
 KEY_LIFETIME = 24 * 3600  # how long CoreScope keeps a key after its last registration
 
 
-def load_or_create(data_dir: Path) -> sk.SharedKey:
+def load_or_create(data_dir: Path, file: str = KEY_FILE, *, private: bool = False) -> sk.SharedKey:
     """Made on first use and kept in data_dir, owner-only."""
-    path = Path(data_dir) / KEY_FILE
+    path = Path(data_dir) / file
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
         key = sk.SharedKey(
@@ -32,13 +34,16 @@ def load_or_create(data_dir: Path) -> sk.SharedKey:
             1,
             bytes.fromhex(body["public_key"]),
             bytes.fromhex(body["private_key"]),
+            private,
         )
         if key.identity().get_public_key() == key.public_key:
             return key
     except (OSError, ValueError, KeyError, sk.SharedKeyError):
         pass
     ident = LocalIdentity()
-    key = sk.SharedKey("own polling key", 1, ident.get_public_key(), ident.get_signing_key_bytes())
+    key = sk.SharedKey(
+        "own polling key", 1, ident.get_public_key(), ident.get_signing_key_bytes(), private
+    )
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -65,6 +70,8 @@ def registration_body(
 ) -> JsonDict:
     """The POST /api/guest-keys body: the key, signed by this observer."""
     observer_id = observer.get_public_key().hex()
+    if key.private:
+        raise ValueError("refusing to upload a private polling key")
     # Never the repeater's own key: it only signs, which doesn't reveal it.
     if key.public_key == observer.get_public_key():
         raise ValueError("refusing to upload this repeater's own key")

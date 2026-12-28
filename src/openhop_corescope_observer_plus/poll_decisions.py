@@ -47,11 +47,12 @@ class PollDecisions:
 
     def _cap_reached(self, st: NodeState, window: int, now: float) -> Skip | None:
         limit = self.station.community.max_requests()
+        site = self.station.settings.server_name
         sends = [x for x in st.get("sends") or [] if now - x < window]
         if len(sends) < limit:
             return None
         st["next_due_at"] = min(sends) + window
-        text = f"{len(sends)} requests already sent within the window (CoreScope allows {limit})"
+        text = f"{len(sends)} requests already sent within the window ({site} allows {limit})"
         return _skip(st, "cap", text, now, {"until": st["next_due_at"]})
 
     def _newest_reading(self, node_id: str, snap: BatteryCheck) -> float | None:
@@ -62,25 +63,38 @@ class PollDecisions:
             return owner_latest
         return latest
 
+    def _ask_for_newest(self, node_id: str, now: float) -> tuple[bool, BatteryCheck]:
+        """CoreScope's newest reading. Beacon gives its own with the owners answer, so in
+        Beacon mode that alone will do when CoreScope isn't set or doesn't answer."""
+        settings = self.station.settings
+        reachable, snap = False, BatteryCheck()
+        if settings.corescope_url:
+            reachable, snap = corescope.battery_check(settings.corescope_url, node_id)
+        if not reachable and settings.beacon:
+            ok_at = self.coordinator.owners_cache.ok_at
+            return now - ok_at < timings().owners_stale_s, BatteryCheck()
+        return reachable, snap
+
     def _freshness(
         self, n: Neighbour, st: NodeState, role: Role, window: int, now: float
     ) -> Skip | None:
-        """Ask CoreScope whether a reading inside the window is already there."""
+        """Ask whether a reading inside the window is already there."""
         station = self.station
         standby = role["role"] == "standby"
         by_text = _by_text(role)
+        site = station.settings.server_name
         waiting: Skip = {"by": role.get("by"), "owner_hops": role.get("owner_hops")}
         # Standbys queue, each a grace period behind the last, so one steps in
         # for a silent poller and its reading stands the others down.
         wait = window + (station.community.grace_s() * role["rank"] if standby else 0)
-        reachable, snap = corescope.battery_check(station.settings.corescope_url, n.node_id)
+        reachable, snap = self._ask_for_newest(n.node_id, now)
         if not reachable:
             if not standby:
                 return None  # the poller fails open
             # A standby holds through an outage (the poller is probably fine);
             # once CoreScope's owners lapse this observer polls again.
             st["next_due_at"] = now + timings().hold_recheck_s
-            text = f"{by_text}; you're standby (CoreScope unreachable, holding)"
+            text = f"{by_text}; you're standby ({site} unreachable, holding)"
             return _skip(st, "standby", text, now, waiting)
         latest = self._newest_reading(n.node_id, snap)
         hold_from = self.coordinator.standby_hold_from()
@@ -125,12 +139,13 @@ class PollDecisions:
         station = self.station
         node_id = n.node_id
         st = station.state.node(node_id)
+        site = station.settings.server_name
         gate = station.community.gate(now)
         if gate:
             self.coordinator.gated_at = now
             return _skip(st, gate["reason"], gate["text"], now)
         if station.community.excluded(node_id):
-            return _skip(st, "excluded", "Excluded by CoreScope", now)
+            return _skip(st, "excluded", f"Excluded by {site}", now)
         window = station.window_s(node_id, now)
         if mode != "test":
             capped = self._cap_reached(st, window, now)
@@ -140,11 +155,11 @@ class PollDecisions:
             return None
         role = self.coordinator.role_for(node_id, now)
         if role["role"] == "excluded":
-            return _skip(st, "excluded", "Excluded by CoreScope", now)
+            return _skip(st, "excluded", f"Excluded by {site}", now)
         if role["role"] == "paused":
-            return _skip(st, "paused", "CoreScope has paused polling", now)
+            return _skip(st, "paused", f"{site} has paused polling", now)
         if role["role"] == "disabled":
-            return _skip(st, "disabled", "CoreScope has disabled this observer", now)
+            return _skip(st, "disabled", f"{site} has disabled this observer", now)
         if role["role"] == "standby":
             st.setdefault("standby_since", now)
         else:
@@ -153,9 +168,9 @@ class PollDecisions:
             # Just started: claim and hear who polls what before asking anything,
             # so stations restarting together don't all ask at once. No
             # next_due_at: polls start on the first tick after CoreScope answers.
-            return _skip(st, "starting", "waiting to hear from CoreScope who polls it", now)
+            return _skip(st, "starting", f"waiting to hear from {site} who polls it", now)
         if mode == "stale" and now - float(st.get("last_success") or 0) < window:
             return _skip(st, "fresh_own", "this observer read it within the window", now)
-        if not station.settings.corescope_url:
+        if not station.settings.server_url:
             return None  # nothing to ask: poll
         return self._freshness(n, st, role, window, now)

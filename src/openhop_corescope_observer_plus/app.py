@@ -61,7 +61,7 @@ class App:
         settings = station.settings
         if settings.enabled and settings.targets:
             self.coordinator.owners(now)
-            readings = self.cycle.poll(settings.targets)
+            readings = self.cycle.poll(station.poll_ids())
             if readings:
                 self.outbox.add(readings)
         if settings.enabled:

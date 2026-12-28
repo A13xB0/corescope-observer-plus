@@ -36,4 +36,12 @@ class PollResult:
     covered: bool = False  # we didn't hear it, but CoreScope did (another observer overheard)
     via_corescope: bool = False  # our reply, decrypted from another observer's copy
     alternative: bool = False  # the best route got nothing, so the next route was tried
+    # What the reply itself was, for a signed reading.
+    tag: int | None = None  # the request time it echoes
+    lpp: str = ""  # its telemetry, as hex
+    packet_hash: str = ""
+    reply_snr: float | None = None  # as heard here; None when another observer heard it
+    reply_rssi: int | None = None
+    poll_key: str = ""  # the public key it was asked under, when that may be published
+    access: str = ""  # what the last login gave the key: guest, read_only or read_write
     reply_s: float | None = None  # seconds from the request going out to its reply

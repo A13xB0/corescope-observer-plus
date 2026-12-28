@@ -1,4 +1,4 @@
-"""Working with the other observers through CoreScope: policy, owners, roles and startup."""
+"""Working with the other observers through CoreScope or Beacon: policy, owners, roles, startup."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import TypedDict
+
+from openhop_core import LocalIdentity
 
 from . import __version__, corescope
 from .community import timings
@@ -27,6 +29,7 @@ class Role(TypedDict, total=False):
 
 @dataclass
 class OwnersCache:
+    url: str = ""  # the site it came from
     at: float = 0.0  # last asked
     ok_at: float = 0.0  # last answered
     nodes: dict[str, JsonDict] = field(default_factory=dict)
@@ -42,21 +45,24 @@ class Coordinator:
         self.policy_tried = 0.0
 
     def owners(self, now: float) -> dict[str, JsonDict]:
-        """CoreScope's choice of poller per repeater, refreshed every 10 min.
+        """The site's choice of poller per repeater, refreshed every 10 min.
 
         Empty (poll everything ourselves) when it hasn't answered for 30 min or
         community polling is off. The answer carries the policy too.
         """
         station = self.station
         settings = station.settings
-        if not settings.community:
-            return {}
+        if self.owners_cache.url != settings.server_url:
+            self.owners_cache = OwnersCache(url=settings.server_url)
         cache = self.owners_cache
+        if not settings.community:
+            self._follow_requests({})
+            return {}
         t = timings()
-        if station.ohcfg and settings.corescope_url and now - cache.at >= t.refresh_s:
+        if station.ohcfg and settings.server_url and now - cache.at >= t.refresh_s:
             cache.at = now
             body = corescope.owners(
-                settings.corescope_url, station.observer_id, plugin_version=__version__
+                settings.server_url, station.observer_id, plugin_version=__version__
             )
             if body is not None:
                 cache.nodes, cache.ok_at = body.get("nodes") or {}, now
@@ -65,7 +71,18 @@ class Coordinator:
                     station.state.save()
             elif now - cache.ok_at > t.owners_stale_s:
                 cache.nodes = {}
+        self._follow_requests(cache.nodes)
         return cache.nodes
+
+    def _follow_requests(self, nodes: dict[str, JsonDict]) -> None:
+        station = self.station
+        settings = station.settings
+        if station.ohcfg is None or not settings.takes_requests:
+            station.requested.nodes = {}
+            return
+        if nodes or station.requested.nodes:
+            observer = LocalIdentity(station.ohcfg.identity_key)
+            station.requested.update(nodes, settings.targets, settings.request_limit, observer)
 
     def refresh_policy(self, now: float, max_age: float | None = None) -> None:
         """Pull the policy if the saved copy is older than max_age.
@@ -74,7 +91,7 @@ class Coordinator:
         sooner than max_age.
         """
         station = self.station
-        url = station.settings.corescope_url
+        url = station.settings.server_url
         if not url:
             return
         max_age = timings().refresh_s if max_age is None else max_age
@@ -89,7 +106,12 @@ class Coordinator:
             community.note_failure(status, now)
             if status != 404:
                 kept = "saved policy" if community.has_policy else "built-in defaults"
-                LOG.warning("CoreScope policy: %s; keeping the %s", community.last_error, kept)
+                LOG.warning(
+                    "%s policy: %s; keeping the %s",
+                    station.settings.server_name,
+                    community.last_error,
+                    kept,
+                )
         station.state.save()
 
     def role_for(self, node_id: str, now: float, *, fetch: bool = True) -> Role:
@@ -131,7 +153,7 @@ class Coordinator:
         since, or the hold runs out (CoreScope unreachable). Community only.
         """
         settings = self.station.settings
-        if not settings.community or not settings.corescope_url:
+        if not settings.community or not settings.server_url:
             return False
         if now - self.started_at >= self.startup_hold_s():
             return False

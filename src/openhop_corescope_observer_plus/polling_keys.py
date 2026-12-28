@@ -35,6 +35,7 @@ class PollingKeys:
         self.station = station
         self._shared = _SharedKeyCache()
         self._own: sk.SharedKey | None = None
+        self._request: sk.SharedKey | None = None
 
     def shared_key(self, now: float | None = None) -> sk.SharedKey | None:
         """The key CoreScope serves for its network, or None (polls then use the own key).
@@ -59,6 +60,14 @@ class PollingKeys:
             self._own = guest_key.load_or_create(self.station.data_dir)
         return self._own
 
+    def request_key(self) -> sk.SharedKey:
+        """For requested repeaters with a password: kept here, never registered."""
+        if self._request is None:
+            self._request = guest_key.load_or_create(
+                self.station.data_dir, guest_key.REQUEST_KEY_FILE, private=True
+            )
+        return self._request
+
     def is_own(self, key: sk.SharedKey) -> bool:
         return key.public_key == self.own_key().public_key
 
@@ -71,6 +80,8 @@ class PollingKeys:
         settings = station.settings
         if not settings.shared_key_targets:
             return None
+        if settings.beacon:
+            return self.own_key()  # Beacon takes no keys: every reply is read here
         now = now or time.time()
         reg = station.state.value.setdefault("guest_reg", {})
         if reg.get("url") != settings.corescope_url:
@@ -163,7 +174,8 @@ class PollingKeys:
             "registered_at": reg.get("ok_at") if reg.get("ok") else None,
             "expires_at": reg.get("expires_at") if reg.get("ok") else None,
             "register_error": reg.get("error") or "",
-            "from": station.settings.corescope_url,
+            "from": station.settings.server_url,
+            "stays_here": station.settings.beacon,
             "name": key.name if key else "",
             "version": key.version if key else 0,
             "public": key.public_key.hex() if key else "",

@@ -1,4 +1,4 @@
-"""CoreScope's polling policy: its limits, clamped to what the plugin accepts, and its switches.
+"""The polling policy CoreScope or Beacon sets: its limits, clamped, and its switches.
 
 The switches are read from the saved copy, so they hold through a CoreScope outage.
 """
@@ -177,11 +177,13 @@ class Community:
     def __init__(self, store: JsonDict, plugin_version: str):
         self.s = store
         self.plugin_version = plugin_version
+        self.site = "CoreScope"  # or "Beacon": who the texts name
 
     # -- what was fetched ---------------------------------------------------
 
-    def reset_for_url(self, url: str) -> None:
-        """A policy belongs to the CoreScope that sent it."""
+    def reset_for_url(self, url: str, site: str = "CoreScope") -> None:
+        """A policy belongs to the site that sent it."""
+        self.site = site
         if self.s.get("url") != url:
             self.s.clear()
             self.s["url"] = url
@@ -197,19 +199,19 @@ class Community:
         after = self.gate(now)
         if (before and before["reason"]) != (after and after["reason"]):
             if after:
-                LOG.warning("CoreScope policy: %s", after["text"])
+                LOG.warning("%s policy: %s", self.site, after["text"])
             elif before:
-                LOG.info("CoreScope policy: %s lifted, polling resumes", before["reason"])
+                LOG.info("%s policy: %s lifted, polling resumes", self.site, before["reason"])
 
     def note_failure(self, status: int, now: float) -> None:
         """The saved copy, and its switches, stay in force."""
         self.s["last_status"] = status
         self.s["last_error"] = (
-            "this CoreScope has no polling policy (404)"
+            f"this {self.site} has no polling policy (404)"
             if status == 404
             else f"HTTP {status}"
             if status
-            else "CoreScope unreachable"
+            else f"{self.site} unreachable"
         )
 
     @property
@@ -239,6 +241,12 @@ class Community:
     def policy(self) -> tuple[JsonDict, list[JsonDict]]:
         return clamp(self.s.get("policy") if self.has_policy else None)
 
+    def mqtt_hosts(self) -> list[str]:
+        """The brokers a Beacon says it reads; empty when the site doesn't say."""
+        raw = self.s.get("policy") if self.has_policy else None
+        hosts = raw.get("mqtt_hosts") if isinstance(raw, dict) else None
+        return [str(h).lower() for h in hosts] if isinstance(hosts, list) else []
+
     # -- the switches -----------------------------------------------------------
 
     def paused(self, now: float) -> bool:
@@ -264,18 +272,21 @@ class Community:
         """Why nothing may be sent right now, Test and Check now included."""
         p, _ = self.policy()
         if self.blocked():
-            return {"reason": "blocked", "text": "CoreScope has stopped this observer from polling"}
+            return {
+                "reason": "blocked",
+                "text": f"{self.site} has stopped this observer from polling",
+            }
         if not self.version_ok():
             reason = f': "{p["min_version_reason"]}"' if p["min_version_reason"] else ""
             return {
                 "reason": "version_disabled",
-                "text": f"This version ({self.plugin_version}) is disabled by CoreScope. "
+                "text": f"This version ({self.plugin_version}) is disabled by {self.site}. "
                 f"Upgrade to {p['min_plugin_version']} or later{reason}",
             }
         if self.paused(now):
             until = f" until {p['paused_until']}" if p["paused_until"] else ""
             why = f": {p['paused_reason']}" if p["paused_reason"] else ""
-            return {"reason": "paused", "text": f"Paused by CoreScope{until}{why}"}
+            return {"reason": "paused", "text": f"Paused by {self.site}{until}{why}"}
         return None
 
     def excluded(self, node_id: str) -> bool:
@@ -302,6 +313,7 @@ class Community:
         g = self.gate(now)
         return {
             "has_policy": self.has_policy,
+            "mqtt_hosts": self.mqtt_hosts(),
             "policy": p,
             "version": p["version"],
             "fetched_at": self.fetched_at or None,

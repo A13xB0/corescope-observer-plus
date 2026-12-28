@@ -145,7 +145,7 @@ class PageRequests:
         self.coordinator.refresh_policy(started, timings().policy_cache_s)
         stop = station.community.gate(started)
         if stop is None and station.community.excluded(node_id):
-            stop = {"reason": "excluded", "text": "Excluded by CoreScope"}
+            stop = {"reason": "excluded", "text": f"Excluded by {station.settings.server_name}"}
         if stop:
             result.update(
                 self._node_view(node_id),
@@ -167,7 +167,8 @@ class PageRequests:
 
         readings = self.cycle.poll([node_id], mode="test", on_step=on_step)
         result.update(self._node_view(node_id))
-        if kind == "poll_now":
+        # Beacon mode sends every reading itself, so a Test's counts too.
+        if kind == "poll_now" or station.settings.beacon:
             self._queue_and_send(readings)
         # For a guest-key repeater this is the real "did it land?": the reading
         # is never published. Skipped when nothing was sent.
@@ -263,9 +264,13 @@ class PageRequests:
 
     def _run_monitors(self, req: JsonDict, result: JsonDict) -> None:
         """Who else monitors a repeater, for the Details dialog."""
-        url = self.station.settings.corescope_url
+        settings = self.station.settings
+        url = settings.corescope_url
         node_id = str(req.get("node_id") or "").lower()
         result["node_id"] = node_id
+        if settings.beacon:
+            result.update(ok=False, message="Beacon chooses the poller; see its Observers page")
+            return
         if not url:
             result.update(ok=False, message="No CoreScope address set")
             return

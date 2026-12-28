@@ -8,6 +8,7 @@ import time
 from . import publisher
 from .models import JsonDict, Neighbour
 from .poll_result import PollResult
+from .signing import stamp
 from .station import Station
 from .timeutil import iso_ts, utc_iso
 
@@ -68,12 +69,46 @@ def reading(n: Neighbour, result: PollResult, sampled_at: float) -> JsonDict:
     return out
 
 
+CLOCK_SLACK = 30.0
+
+
+def beacon_reading(
+    n: Neighbour, result: PollResult, sampled_at: float, *, requested: bool
+) -> JsonDict:
+    """The same reading with what Beacon also keeps, in the forms a signature allows.
+
+    Timed by the request the reply echoes, as CoreScope times a reply it decodes,
+    so the two can't become two readings.
+    """
+    if result.tag is not None and abs(result.tag - sampled_at) <= CLOCK_SLACK + 60:
+        sampled_at = min(float(result.tag), sampled_at + CLOCK_SLACK)
+    out = reading(n, result, sampled_at)
+    out["sampled_at"] = stamp(sampled_at)
+    out.pop("key", None)  # "shared" is CoreScope's word for a reply it decoded
+    direct = out["reply_hops"] == 0
+    if direct and result.reply_snr is not None:
+        out["snr"] = result.reply_snr
+        out["rssi"] = result.reply_rssi
+    if "snr" in out:
+        out["snr"] = round(out["snr"], 1)
+    if result.tag is not None:
+        out["tag"] = result.tag
+    for name in ("lpp", "packet_hash", "poll_key"):
+        value = getattr(result, name)
+        if value:
+            out[name] = value
+    if result.access:
+        out["access"], out["key"] = result.access, "own" if result.poll_key else "password"
+    out["requested"] = requested
+    return out
+
+
 class Outbox:
     def __init__(self, station: Station):
         self.station = station
 
     def add(self, readings: list[JsonDict]) -> None:
-        for name in self.station.settings.brokers:
+        for name in self.station.publish_brokers():
             self.station.state.broker(name).setdefault("queue", []).extend(readings)
 
     def flush(self) -> None:
@@ -83,7 +118,7 @@ class Outbox:
         publish = publisher.Publisher(station.ohcfg)
         brokers = {b.name: b for b in station.ohcfg.brokers}
         now = time.time()
-        for name in station.settings.brokers:
+        for name in station.publish_brokers():
             bs = station.state.broker(name)
             kept = [
                 r
@@ -99,7 +134,10 @@ class Outbox:
                 bs["last_error"] = "not in openHop's broker list"
                 continue
             try:
-                publish.publish(broker, bs["queue"])
+                if station.settings.beacon:
+                    publish.publish_signed(broker, bs["queue"])
+                else:
+                    publish.publish(broker, bs["queue"])
                 bs["last_ok"] = now
                 bs["last_count"] = len(bs["queue"])
                 bs["last_error"] = ""

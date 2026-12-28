@@ -1,4 +1,4 @@
-"""CoreScope's HTTP API.
+"""CoreScope's HTTP API. Beacon answers the policy and owners calls the same way.
 
 For a (status, body) result, status 0 means unreachable, which fails safe differently from 404.
 """
@@ -12,6 +12,7 @@ import requests
 from .models import JsonDict, OpenHopError
 
 TIMEOUT = 5.0
+PLUGIN_ID = "openhop.corescope_observer_plus"
 
 
 class BatteryCheck(TypedDict, total=False):
@@ -97,6 +98,11 @@ def register_guest_key(
     return r.status_code, payload if isinstance(payload, dict) else {}
 
 
+def _client(version: str) -> dict[str, str]:
+    """Who is asking: CoreScope reads the first field, Beacon the other two."""
+    return {"plugin_version": version, "client": PLUGIN_ID, "client_version": version}
+
+
 def owners(base_url: str, observer_id: str, plugin_version: str = "") -> JsonDict | None:
     """Who polls each repeater this observer claims, with the policy alongside.
 
@@ -104,7 +110,7 @@ def owners(base_url: str, observer_id: str, plugin_version: str = "") -> JsonDic
     """
     params = {"observer": observer_id}
     if plugin_version:
-        params["plugin_version"] = plugin_version
+        params.update(_client(plugin_version))
     status, body = get(base_url, "/api/guest-polling/owners", params)
     if status != 200 or not isinstance(body, dict) or not isinstance(body.get("nodes"), dict):
         return None
@@ -112,7 +118,7 @@ def owners(base_url: str, observer_id: str, plugin_version: str = "") -> JsonDic
 
 
 def policy(base_url: str, observer_id: str, plugin_version: str) -> tuple[int, JsonDict | None]:
-    params = {"plugin_version": plugin_version}
+    params = _client(plugin_version)
     if observer_id:
         params["observer"] = observer_id
     status, body = get(base_url, "/api/guest-polling/policy", params)

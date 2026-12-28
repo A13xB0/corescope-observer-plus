@@ -10,6 +10,7 @@ import binascii
 import json
 import ssl
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, cast
 
@@ -17,7 +18,7 @@ import paho.mqtt.client as mqtt
 from openhop_core import LocalIdentity
 from paho.mqtt.enums import CallbackAPIVersion
 
-from . import __version__
+from . import __version__, signing
 from .models import Claim, JsonDict
 from .openhop_config import MC2MQTT_FORMATS, Broker, OpenHopConfig
 from .timeutil import utc_iso
@@ -104,6 +105,14 @@ def build_claim(
     }
 
 
+def signed_reading(cfg: OpenHopConfig, identity: LocalIdentity, reading: JsonDict) -> JsonDict:
+    """One reading in a message of its own, which is all a signature covers."""
+    message = build_payload(cfg, identity.get_public_key().hex().upper(), [reading])
+    message["timestamp"] = signing.stamp(time.time())
+    message["sig"] = identity.sign(signing.reading_line(message)).hex()
+    return message
+
+
 class Publisher:
     def __init__(self, cfg: OpenHopConfig, *, timeout: float = 20.0):
         self.cfg = cfg
@@ -120,6 +129,30 @@ class Publisher:
         """Connect, publish one battery batch at QoS 1, wait for the ack, disconnect."""
         payload = json.dumps(build_payload(self.cfg, self.public_key_hex, readings))
         self._send(broker, topic_for(broker, self.cfg, self.public_key_hex), payload)
+
+    def publish_signed(self, broker: Broker, readings: list[JsonDict]) -> None:
+        """Each reading signed, in a message of its own, over one connection."""
+        # One queued before a switch to Beacon isn't in a form that can be signed.
+        payloads = [
+            json.dumps(signed_reading(self.cfg, self.identity, r))
+            for r in readings
+            if "requested" in r
+        ]
+        if payloads:
+            self._send(broker, topic_for(broker, self.cfg, self.public_key_hex), *payloads)
+
+    def publish_signed_claim(self, broker: Broker, claim: JsonDict) -> None:
+        message = {
+            "v": 2,
+            "origin": self.cfg.node_name,
+            "origin_id": self.public_key_hex,
+            "timestamp": signing.stamp(time.time()),
+            "plugin": PLUGIN_TAG,
+            **claim,
+        }
+        message["sig"] = self.identity.sign(signing.claim_line(message)).hex()
+        topic = _topic(broker, self.cfg, self.public_key_hex, "polling")
+        self._send(broker, topic, json.dumps(message), role="claim")
 
     def publish_claim(
         self,
@@ -146,8 +179,8 @@ class Publisher:
             role="claim",
         )
 
-    def _send(self, broker: Broker, topic: str, payload: str, role: str = "battery") -> None:
-        """Connect, publish one message at QoS 1, wait for the ack, disconnect."""
+    def _send(self, broker: Broker, topic: str, *payloads: str, role: str = "battery") -> None:
+        """Connect, publish at QoS 1, wait for each ack, disconnect."""
         if broker.format not in MC2MQTT_FORMATS and broker.format != "mqtt":
             raise RuntimeError(f"unsupported broker format {broker.format!r}")
 
@@ -186,10 +219,11 @@ class Publisher:
             rc = result.get("rc")
             if rc is None or getattr(rc, "is_failure", False):
                 raise RuntimeError(f"broker refused the connection ({rc})")
-            info = client.publish(topic, payload, qos=1, retain=False)
-            info.wait_for_publish(self.timeout)
-            if not info.is_published():
-                raise RuntimeError("broker did not acknowledge the publish")
+            for payload in payloads:
+                info = client.publish(topic, payload, qos=1, retain=False)
+                info.wait_for_publish(self.timeout)
+                if not info.is_published():
+                    raise RuntimeError("broker did not acknowledge the publish")
         finally:
             client.disconnect()
             client.loop_stop()

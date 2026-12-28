@@ -9,12 +9,16 @@ from pathlib import Path
 from typing import Any
 
 from .models import KEY_RE, JsonDict, ManualRepeater
+from .presets import CUSTOM, DEFAULT_NETWORK, PRESETS
 
 INTERVALS = (30, 60, 180, 360)
 STATUS_HOURS = (1, 3, 6, 12, 24)
 NODE_INTERVALS = (30, 60, 120, 180, 360, 720, 1440)
 
+REQUEST_LIMITS = range(1, 9)
+
 DEFAULTS: JsonDict = {
+    "network": DEFAULT_NETWORK,
     "openhop_api_url": "http://127.0.0.1:8000",
     "openhop_config_path": "/etc/openhop_repeater/config.yaml",
     "companion_name": "NeighbourBattery",
@@ -37,6 +41,8 @@ DEFAULTS: JsonDict = {
     "guest_passwords": {},
     "poll_intervals": {},
     "community": True,
+    "accept_requests": None,  # the preset's choice, or off
+    "request_limit": 2,
 }
 
 # Written by the plugin page, consumed and cleared by the plugin. Secrets go
@@ -74,6 +80,35 @@ class Settings:
     # Off: no claims and owners ignored; CoreScope's limits, check, pause and
     # exclusions still apply.
     community: bool = True
+    network: str = CUSTOM  # a preset's name, or "custom"
+    server: str = "corescope"  # who shares out the polling: "corescope" or "beacon"
+    beacon_url: str = ""
+    broker_host: str = ""  # the preset's broker, used when none is picked
+    accept_requests: bool = False  # poll repeaters Beacon users ask for
+    request_limit: int = 2
+
+    @property
+    def beacon(self) -> bool:
+        return self.server == "beacon"
+
+    @property
+    def server_url(self) -> str:
+        """The site whose policy and choice of poller this station follows."""
+        return self.beacon_url if self.beacon else self.corescope_url
+
+    @property
+    def server_name(self) -> str:
+        return "Beacon" if self.beacon else "CoreScope"
+
+    @property
+    def takes_requests(self) -> bool:
+        """Needs Beacon's owners list, and https since it can carry a sealed password."""
+        return (
+            self.beacon
+            and self.community
+            and self.accept_requests
+            and self.beacon_url.startswith("https://")
+        )
 
     def interval_for(self, node_id: str) -> int:
         """Minutes between polls of this repeater."""
@@ -124,6 +159,23 @@ def _poll_intervals(value: Any) -> dict[str, int]:
     return out
 
 
+def _network(s: Settings, raw: JsonDict) -> None:
+    """Which site runs the polling. Settings saved before presets existed stay as they were."""
+    name = str(raw.get("network") or CUSTOM)
+    preset = PRESETS.get(name)
+    if preset is not None:
+        s.network = name
+        s.server, s.beacon_url = preset.server, preset.beacon_url
+        s.corescope_url, s.broker_host = preset.corescope_url, preset.broker_host
+        s.community = s.check_corescope = True
+        s.accept_requests = preset.accept_requests
+        return
+    url = str(raw.get("beacon_url") or "").strip().rstrip("/")
+    s.beacon_url = url if url.startswith(("http://", "https://")) else ""
+    # Without an address there is no Beacon to follow.
+    s.server = "beacon" if raw.get("server") == "beacon" and s.beacon_url else "corescope"
+
+
 def parse(raw: JsonDict) -> Settings:
     s = Settings()
     s.openhop_api_url = str(raw.get("openhop_api_url") or s.openhop_api_url)
@@ -161,6 +213,11 @@ def parse(raw: JsonDict) -> Settings:
     s.poll_intervals = _poll_intervals(raw.get("poll_intervals"))
     s.check_corescope = _flag(raw.get("check_corescope", True))
     s.community = _flag(raw.get("community", True))
+    _network(s, raw)
+    if raw.get("accept_requests") is not None:
+        s.accept_requests = _flag(raw["accept_requests"])
+    limit = _int(raw.get("request_limit") or 2, 2)
+    s.request_limit = max(REQUEST_LIMITS[0], min(REQUEST_LIMITS[-1], limit))
     # A headless bench can point at openHop's config without editing config.json.
     env_path = os.environ.get("OPENHOP_CONFIG_PATH", "").strip()
     if env_path:

@@ -15,10 +15,11 @@ from .companion import (
     CompanionError,
     lpp_temperature,
     lpp_voltage_mv,
+    parse_lpp,
     parse_stats,
 )
 from .guest_exchange import Antenna, GuestExchange
-from .models import Neighbour, NodeState, Route
+from .models import JsonDict, Neighbour, NodeState, Route
 from .poll_common import (
     RETRY_GAP_SECONDS,
     STATUS_EVERY_SECONDS,
@@ -62,7 +63,7 @@ def shared_password_order(
     days. With the public shared key only "hello" is ever remembered: a blank
     login can succeed because another observer put the key in the ACL.
     """
-    if configured in sk.SHARED_PASSWORDS:
+    if configured is not None:
         return [configured]
     known = node_state.get("shared_password")
     if known == "hello" or (personal and known == ""):
@@ -70,6 +71,11 @@ def shared_password_order(
     if int(node_state.get("key_login_fails") or 0) >= 2:
         return [sk.SHARED_PASSWORDS[int(now // 86400) % len(sk.SHARED_PASSWORDS)]]
     return list(sk.SHARED_PASSWORDS)
+
+
+def _lpp_hex(data: bytes) -> str:
+    """The telemetry records without the padding after them."""
+    return b"".join(bytes([ch, kind]) + raw for ch, kind, raw in parse_lpp(data)).hex()
 
 
 def _pick_alternative(live: list[Route], best: Route) -> Route | None:
@@ -86,6 +92,7 @@ def _forget_other_key(node_state: NodeState, shared: sk.SharedKey) -> None:
             "shared_password",
             "key_login_fails",
             "flood_replies",
+            "access",
         ):
             node_state.pop(k, None)
         node_state["acl_key"] = shared.public_key.hex()
@@ -184,7 +191,9 @@ class _GuestPoll:
             if answer.is_admin:
                 result.admin = True
                 break
-            if password or self.personal:
+            self.st["access"] = answer.access
+            # A real password is never kept in the state file.
+            if password in sk.SHARED_PASSWORDS and (password or self.personal):
                 self.st["shared_password"] = password
             answer_flooded = bool(x.flooded and x.flooded[-1])
             if not in_acl or answer_flooded:
@@ -297,6 +306,18 @@ class _GuestPoll:
             detail=why,
         )
 
+    def _reply_facts(self, reply: sk.Reply) -> JsonDict:
+        """What a signed reading says of the reply itself."""
+        return {
+            "tag": reply.tag,
+            "packet_hash": reply.packet_hash,
+            "reply_snr": reply.snr,
+            "reply_rssi": reply.rssi,
+            # A private key's name isn't published: Beacon keeps one key per observer.
+            "poll_key": "" if self.x.shared.private else self.x.shared.public_key.hex(),
+            "access": str(self.st.get("access") or ""),
+        }
+
     def _status_result(self, reply: sk.Reply, via_corescope: bool) -> PollResult:
         x = self.x
         try:
@@ -317,6 +338,7 @@ class _GuestPoll:
             route=x.route,
             key_mode="shared",
             method="status",
+            **self._reply_facts(reply),
             via_corescope=via_corescope,
             alternative=x.on_alternative,
             reply_s=x.latency[-1] if x.latency else None,
@@ -345,6 +367,8 @@ class _GuestPoll:
             route=x.route,
             key_mode="shared",
             method="telemetry",
+            lpp=_lpp_hex(reply.data),
+            **self._reply_facts(reply),
             temperature_c=temp,
             temperature_code=temp_code,
             via_corescope=via_corescope,

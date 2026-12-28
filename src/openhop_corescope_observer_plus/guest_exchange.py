@@ -214,11 +214,13 @@ class GuestExchange:
     def login(self, password: str) -> sk.LoginResult | None:
         """Send a login and listen (quietly) for its answer, here and via CoreScope."""
         route = self.route
-        self.step(f"Login ({'blank' if password == '' else repr(password)}) {route.label}")
+        # Only the two well-known passwords are ever shown.
+        shown = f"password {password!r}" if password in sk.SHARED_PASSWORDS else "guest password"
+        how = "blank password" if password == "" else shown
+        self.step(f"Login ({how}) {route.label}")
         body, tag = sk.build_login(self.shared, self.key, self.out_path, self.plen, password)
         self.sent_tags.add(tag)
         since = time.time()
-        how = "blank password" if password == "" else f"password {password!r}"
         entry = self._send(body, "the login", "login", how)
         t0 = time.monotonic()
         window = LOGIN_ANSWER_WAIT + LOGIN_ANSWER_WAIT_PER_HOP * route.hops

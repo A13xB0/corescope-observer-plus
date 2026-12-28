@@ -61,6 +61,12 @@ class RuntimeView:
         view.update(
             enabled=station.settings.community,
             corescope_url=station.settings.corescope_url,
+            network=station.settings.network,
+            server=station.settings.server_name,
+            server_url=station.settings.server_url,
+            accept_requests=station.settings.takes_requests,
+            request_limit=station.settings.request_limit,
+            requested=len(station.requested.nodes),
             claimed=int(saved.get("claims_count") or 0) if saved.get("claims_community") else 0,
             claims_at=saved.get("claims_at"),
             owners_ok_at=self.coordinator.owners_cache.ok_at or None,
@@ -73,7 +79,8 @@ class RuntimeView:
         node_id = n.node_id
         st = station.state.value["nodes"].get(node_id, {})
         password_set = station.secrets.has_password(node_id)
-        selected = node_id in settings.targets
+        requested = node_id in station.requested.nodes
+        selected = node_id in settings.targets or requested
         return {
             "node_id": node_id,
             "name": n.name,
@@ -86,6 +93,8 @@ class RuntimeView:
             "reachable": bool(station.routes_for(n)),
             "manual": n.manual,
             "selected": selected,
+            "requested": requested,
+            "request_stopped": station.requested.stopped(node_id),
             "password_set": password_set,
             # The guest password the guest key last logged in with (learnt).
             "guest_password": st.get("shared_password"),
@@ -135,7 +144,7 @@ class RuntimeView:
                     "format": b.format,
                     "enabled": b.enabled,
                     "openhop_connected": bool((live.get("status") or {}).get("connected")),
-                    "selected": b.name in station.settings.brokers,
+                    "selected": b.name in station.publish_brokers(),
                     "queued": len(saved.get("queue", [])),
                     "last_ok": saved.get("last_ok"),
                     "last_count": saved.get("last_count"),

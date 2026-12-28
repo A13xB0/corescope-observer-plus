@@ -57,5 +57,5 @@ def load_settings(station: Station) -> None:
         raw.pop("shared_key_targets")
         raw.update(guest_key_default=True, guest_key_overrides={})
         write_raw(station.data_dir, raw)
-    station.community.reset_for_url(station.settings.corescope_url)
+    station.community.reset_for_url(station.settings.server_url, station.settings.server_name)
     _clear_admin_stops_lifted_by_hand(station)

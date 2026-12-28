@@ -132,7 +132,7 @@ class PollCycle:
     def _key_label(self, key: sk.SharedKey | None) -> str:
         if key is None:
             return "companion"
-        return "guest key" if self.keys.is_own(key) else "shared key"
+        return "guest key" if key.private or self.keys.is_own(key) else "shared key"
 
     def _poll_node(
         self,
@@ -146,7 +146,12 @@ class PollCycle:
         station = self.station
         settings = station.settings
         password = station.secrets.password(n.node_id)
+        guest_password = settings.guest_passwords.get(n.node_id)
         key = self.keys.polling_key() if self.keys.uses_shared_key(n.node_id) else None
+        request = station.requested.nodes.get(n.node_id)
+        if request is not None:
+            guest_password = request.password
+            key = self.keys.own_key() if request.password is None else self.keys.request_key()
         plog = station.packets.for_node(
             n.node_id, n.name, self._key_label(key), st.setdefault("packets", [])
         )
@@ -162,10 +167,10 @@ class PollCycle:
                 read_temperature=read_temperature,
                 on_step=on_step,
                 antenna=self._antenna(),
-                personal=self.keys.is_own(key),
+                personal=key.private or self.keys.is_own(key),
                 status_every=status_every,
                 plog=plog,
-                guest_password=settings.guest_passwords.get(n.node_id),
+                guest_password=guest_password,
                 alternative_routes=settings.alternative_routes,
             ), True
         return own_key_poll.poll_one(
@@ -191,16 +196,24 @@ class PollCycle:
         if result.code in (OK, NO_BATTERY) and not result.covered:
             st.pop("covered_at", None)  # our own reading supersedes an observer's
         st["name"] = n.name
-        if result.code == ADMIN_STOP:
+        requested = n.node_id in station.requested.nodes
+        if result.code == ADMIN_STOP and not requested:
             self.keys.disable_for(n, result)
         _log_result(n, result)
         if guest_key:
             station.keep_request_clock()
         # A guest-key reading isn't published: CoreScope decodes the raw reply
         # (which openHop uploads like any observer) and credits this poller via
-        # the claim, so publishing it too would double the row.
-        if result.code in (OK, NO_BATTERY) and result.key_mode != "shared":
-            return outbox.reading(n, result, time.time())
+        # the claim, so publishing it too would double the row. Beacon can't, so
+        # in Beacon mode every reading is.
+        beacon = station.settings.beacon
+        if result.code in (OK, NO_BATTERY) and (beacon or result.key_mode != "shared"):
+            now = time.time()
+            return (
+                outbox.beacon_reading(n, result, now, requested=requested)
+                if beacon
+                else outbox.reading(n, result, now)
+            )
         return None
 
     def _send_polls(
